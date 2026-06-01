@@ -1,0 +1,6 @@
+{
+  "name": "iLKADER",
+  "description": "An AI-powered English learning application tailored for Ethiopian Amharic speakers, specializing in SOV (Subject-Object-Verb) to SVO (Subject-Verb-Object) structural grammar comparisons, interactive lessons, and custom translation guides.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
