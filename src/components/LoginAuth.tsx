@@ -1,5 +1,12 @@
 import React, { useState } from 'react';
 import { User, LogIn, Mail, Lock, ShieldCheck, ArrowRight, Sparkles } from 'lucide-react';
+import { auth, db, signInWithGoogleAndVerify } from '../lib/firebase';
+import { 
+  signInWithEmailAndPassword, 
+  createUserWithEmailAndPassword, 
+  updateProfile 
+} from 'firebase/auth';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 
 interface LoginAuthProps {
   onLoginSuccess: (email: string) => void;
@@ -17,20 +24,62 @@ export default function LoginAuth({ onLoginSuccess, currentUser, onLogout }: Log
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  // Ensures profile initialization in Firestore
+  const initializeUserProfile = async (uid: string, userEmail: string, userDisplayName: string) => {
+    try {
+      const userRef = doc(db, 'users', uid);
+      const userSnap = await getDoc(userRef);
+      if (!userSnap.exists()) {
+        await setDoc(userRef, {
+          email: userEmail,
+          displayName: userDisplayName,
+          avatarId: 'lion',
+          nativeLanguage: 'Amharic',
+          totalXP: 100,
+          joinDate: new Date().toLocaleDateString(),
+          updatedAt: new Date().toISOString()
+        });
+      }
+    } catch (err) {
+      console.error('Error auto-creating User Profile document in Firestore:', err);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email || !password) {
       setError('Please fill in all details! (እባክዎን ሁሉንም ያሟሉ)');
       return;
     }
+    if (isSignUp && !name) {
+      setError('Please fill in your name! (እባክዎን ስምዎን ያስገቡ)');
+      return;
+    }
     setError('');
     setIsLoading(true);
 
-    // Simulate server verification authentication
-    setTimeout(() => {
-      setIsLoading(false);
-      onLoginSuccess(email);
-      setSuccess('ስኬታማ መግቢያ! Welcome to iLKADER!');
+    try {
+      if (isSignUp) {
+        // Create actual Firebase User Credential
+        const userCred = await createUserWithEmailAndPassword(auth, email, password);
+        const user = userCred.user;
+        
+        await updateProfile(user, { displayName: name });
+        await initializeUserProfile(user.uid, email, name);
+        
+        setSuccess('ስኬታማ ምዝገባ! Account created successfully!');
+        onLoginSuccess(email);
+      } else {
+        // Authenticate existing Firebase user
+        const userCred = await signInWithEmailAndPassword(auth, email, password);
+        const user = userCred.user;
+        
+        await initializeUserProfile(user.uid, email, user.displayName || email.split('@')[0] || 'Learner');
+        
+        setSuccess('ስኬታማ መግቢያ! Welcoming you back!');
+        onLoginSuccess(email);
+      }
+
       setTimeout(() => {
         setIsOpen(false);
         setSuccess('');
@@ -38,24 +87,51 @@ export default function LoginAuth({ onLoginSuccess, currentUser, onLogout }: Log
         setPassword('');
         setName('');
       }, 1500);
-    }, 900);
+
+    } catch (err: any) {
+      console.error('Auth Error details:', err);
+      let localizedError = err?.message || 'Authentication failed. Please verify credentials.';
+      if (err?.code === 'auth/email-already-in-use') {
+        localizedError = 'This email is already in use (ይህ ኢሜይል ቀድሞ ጥቅም ላይ ውሏል)';
+      } else if (err?.code === 'auth/wrong-password') {
+        localizedError = 'Incorrect password (የተሳሳተ የይለፍ ቃል)';
+      } else if (err?.code === 'auth/user-not-found') {
+        localizedError = 'No user found with this email (በዚህ ኢሜይል የተመዘገበ ተጠቃሚ የለም)';
+      } else if (err?.code === 'auth/weak-password') {
+        localizedError = 'Password is too weak. Should be at least 6 characters.';
+      }
+      setError(localizedError);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
-  const handleGoogleLogin = () => {
+  const handleGoogleLogin = async () => {
     setIsLoading(true);
     setError('');
     
-    // Simulate interactive seamless Google Identity pop-in
-    setTimeout(() => {
+    try {
+      const user = await signInWithGoogleAndVerify();
+      if (user && user.email) {
+        const uEmail = user.email;
+        const uName = user.displayName || uEmail.split('@')[0] || 'Google Learner';
+        
+        await initializeUserProfile(user.uid, uEmail, uName);
+        
+        setSuccess('Google Login Successful! (በጎግል ገብተዋል)');
+        onLoginSuccess(uEmail);
+        
+        setTimeout(() => {
+          setIsOpen(false);
+          setSuccess('');
+        }, 1500);
+      }
+    } catch (err: any) {
+      console.error('Google Sign In Error:', err);
+      setError(err?.message || 'Google Auth flow was cancelled or blocked.');
+    } finally {
       setIsLoading(false);
-      const googleEmail = "contactalkader@gmail.com";
-      onLoginSuccess(googleEmail);
-      setSuccess('Google Login Successful! (በጎግል ገብተዋል)');
-      setTimeout(() => {
-        setIsOpen(false);
-        setSuccess('');
-      }, 1500);
-    }, 700);
+    }
   };
 
   if (currentUser) {
@@ -87,10 +163,10 @@ export default function LoginAuth({ onLoginSuccess, currentUser, onLogout }: Log
     <div>
       <button
         onClick={() => setIsOpen(true)}
-        className="flex items-center gap-2 bg-[#008855] hover:bg-[#00774a] text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-xs transition active:scale-95 cursor-pointer"
+        className="flex items-center gap-2 bg-[#008855] hover:bg-[#00774a] text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-xs transition active:scale-95 cursor-pointer animate-pulse"
       >
         <LogIn className="h-3.5 w-3.5" />
-        <span className="font-display">ስልክ/ለመግባት (Login)</span>
+        <span className="font-display">ስልክ/ለመግባት (Login with Firebase)</span>
       </button>
 
       {isOpen && (
@@ -132,7 +208,6 @@ export default function LoginAuth({ onLoginSuccess, currentUser, onLogout }: Log
                 type="button"
                 className="w-full py-2.5 border border-[#E6E4DF] hover:bg-gray-50 rounded-2xl text-xs font-bold flex items-center justify-center gap-2.5 transition active:scale-98 cursor-pointer text-gray-700"
               >
-                {/* Custom Google Logo SVG */}
                 <svg className="h-4 w-4" viewBox="0 0 24 24">
                   <path
                     fill="#4285F4"

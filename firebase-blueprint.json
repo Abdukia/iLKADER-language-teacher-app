@@ -1,0 +1,79 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User profile metadata, learning settings and cumulative experience points.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "description": "The user email identifier linked to their OAuth account." },
+        "displayName": { "type": "string", "description": "Human-friendly screen name or display name." },
+        "avatarId": { "type": "string", "description": "Selected avatar identifier." },
+        "nativeLanguage": { "type": "string", "description": "One of 'Amharic' or 'English'." },
+        "totalXP": { "type": "integer", "description": "Acquired experience points across all operations." },
+        "joinDate": { "type": "string", "description": "Readable timestamp of when account was initialized." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Timestamp metric of latest profile synchronization." }
+      },
+      "required": ["email", "displayName", "avatarId"]
+    },
+    "UserQuizScore": {
+      "title": "UserQuizScore",
+      "description": "A record of an exam or quiz attempt completed by the user.",
+      "type": "object",
+      "properties": {
+        "lessonId": { "type": "string", "description": "The lesson id reference linked to the score." },
+        "lessonTitle": { "type": "string", "description": "Descriptive title of the lesson in English." },
+        "score": { "type": "integer", "description": "Raw correct items count." },
+        "total": { "type": "integer", "description": "Total total items size count." },
+        "pct": { "type": "integer", "description": "Percentage score calculated from ratio." },
+        "timestamp": { "type": "string", "description": "Formatted locale date string for display." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Universal server-side audit timestamp." }
+      },
+      "required": ["lessonId", "lessonTitle", "score", "total", "pct"]
+    },
+    "CompletedLesson": {
+      "title": "CompletedLesson",
+      "description": "A simple pointer to record that a lesson has been successfully completed in full.",
+      "type": "object",
+      "properties": {
+        "lessonId": { "type": "string", "description": "Target ID of the lesson." },
+        "completedAt": { "type": "string", "format": "date-time", "description": "Server audit timestamp when lesson mark was added." }
+      },
+      "required": ["lessonId", "completedAt"]
+    },
+    "SRSCard": {
+      "title": "SRSCard",
+      "description": "An SRS memorizable card inside the user's card deck.",
+      "type": "object",
+      "properties": {
+        "cardId": { "type": "string", "description": "Unique card identifier." },
+        "front": { "type": "string", "description": "Front word or phrase." },
+        "back": { "type": "string", "description": "Back translation meaning." },
+        "phonetic": { "type": "string", "description": "Optional sound transliteration." },
+        "interval": { "type": "integer", "description": "Schedules period interval." },
+        "repetition": { "type": "integer", "description": "Repetition value counts." },
+        "easeFactor": { "type": "number", "description": "Memory decay coefficient factor." },
+        "dueDate": { "type": "string", "description": "Calculated schedule dueDate index representation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Latest flashcard updates stamp." }
+      },
+      "required": ["cardId", "front", "back", "interval", "repetition", "easeFactor", "dueDate"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Primary user profile registry."
+    },
+    "/users/{userId}/scores/{scoreId}": {
+      "schema": "UserQuizScore",
+      "description": "History of individual quiz score results."
+    },
+    "/users/{userId}/completedLessons/{lessonId}": {
+      "schema": "CompletedLesson",
+      "description": "Map-like collection of completed lessons."
+    },
+    "/users/{userId}/srsCards/{cardId}": {
+      "schema": "SRSCard",
+      "description": "Custom SRS Spaced Repetition flashcards saved for optimal retention."
+    }
+  }
+}

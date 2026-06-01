@@ -18,6 +18,11 @@ import SpeechCoach from './components/SpeechCoach';
 import SRSDeck from './components/SRSDeck';
 import ComprehensionLab from './components/ComprehensionLab';
 
+// Firebase core configuration
+import { auth, db, OperationType, handleFirestoreError } from './lib/firebase';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { doc, getDoc, setDoc, collection, getDocs } from 'firebase/firestore';
+
 import { 
   HelpCircle, 
   BookOpen, 
@@ -74,24 +79,114 @@ export default function App() {
   const [streakCount, setStreakCount] = useState(1);
   const [quizScoreCard, setQuizScoreCard] = useState<{score: number, total: number} | null>(null);
 
-  const handleCompletePractice = () => {
+  // Subscribe to real Firebase authentication events
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (user) {
+        setCurrentUser(user.email);
+        setStreakCount(3); // Bump streak on authentication to mimic server reward!
+        
+        try {
+          const uId = user.uid;
+          
+          // Fetch Cloud Quiz scores
+          const scorePath = `users/${uId}/scores`;
+          const scoreCollectRef = collection(db, 'users', uId, 'scores');
+          const scoresSnapshot = await getDocs(scoreCollectRef).catch(err => {
+            handleFirestoreError(err, OperationType.LIST, scorePath);
+            throw err;
+          });
+          const fetchedScores: UserQuizScore[] = [];
+          scoresSnapshot.forEach((doc) => {
+            const data = doc.data();
+            fetchedScores.push({
+              id: doc.id,
+              lessonId: data.lessonId,
+              lessonTitle: data.lessonTitle || 'Untitled Module',
+              score: data.score,
+              total: data.total,
+              pct: data.pct,
+              timestamp: data.timestamp
+            });
+          });
+          if (fetchedScores.length > 0) {
+            setScores(fetchedScores);
+            localStorage.setItem('ilkader_scores_history', JSON.stringify(fetchedScores));
+          }
+
+          // Fetch Cloud Completed Lessons
+          const completePath = `users/${uId}/completedLessons`;
+          const completionRef = collection(db, 'users', uId, 'completedLessons');
+          const completedSnapshot = await getDocs(completionRef).catch(err => {
+            handleFirestoreError(err, OperationType.LIST, completePath);
+            throw err;
+          });
+          const fetchedCompletions: string[] = [];
+          completedSnapshot.forEach((doc) => {
+            fetchedCompletions.push(doc.id);
+          });
+          if (fetchedCompletions.length > 0) {
+            setCompletedLessons(fetchedCompletions);
+            localStorage.setItem('ilkader_completed_lessons', JSON.stringify(fetchedCompletions));
+          }
+
+          // Fetch Profile totals (XP)
+          const userDocRef = doc(db, 'users', uId);
+          const userDocSnap = await getDoc(userDocRef);
+          if (userDocSnap.exists()) {
+            const profileData = userDocSnap.data();
+            if (profileData.totalXP) {
+              const currentSessionXP = profileData.totalXP - 100;
+              localStorage.setItem('ilkader_scores_xp', String(Math.max(0, currentSessionXP)));
+            }
+          }
+        } catch (err) {
+          console.error('Error synchronizing user dataset from firestore:', err);
+        }
+      } else {
+        setCurrentUser(null);
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  const handleCompletePractice = async () => {
     const updated = [...completedLessons];
     if (!updated.includes(selectedLesson.id)) {
       updated.push(selectedLesson.id);
       setCompletedLessons(updated);
       localStorage.setItem('ilkader_completed_lessons', JSON.stringify(updated));
+
+      // Sync practice checkmark into Cloud Firestore
+      if (auth.currentUser) {
+        const uId = auth.currentUser.uid;
+        const targetPath = `users/${uId}/completedLessons/${selectedLesson.id}`;
+        try {
+          await setDoc(doc(db, 'users', uId, 'completedLessons', selectedLesson.id), {
+            lessonId: selectedLesson.id,
+            completedAt: new Date().toISOString()
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, targetPath);
+        }
+      }
     }
     // Turn automatic progression on
     setActiveTab('spelling');
   };
 
   const handleLogin = (email: string) => {
-    setCurrentUser(email);
-    setStreakCount(3); // Bump streak on authentication to mimic server reward!
+    // onAuthStateChanged handler takes care of setting User email and synchronizing records
     setActiveTab('profile'); // Seamless redirect to profile tab upon login
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await signOut(auth);
+    } catch (err) {
+      console.error('Firebase Auth sign out failure:', err);
+    }
     setCurrentUser(null);
   };
 
@@ -104,7 +199,7 @@ export default function App() {
     localStorage.removeItem('ilkader_scores_history');
   };
 
-  const handleCompleteQuiz = (score: number, total: number) => {
+  const handleCompleteQuiz = async (score: number, total: number) => {
     setQuizScoreCard({ score, total });
     
     // Add completed lesson state
@@ -113,29 +208,86 @@ export default function App() {
       updatedLessons.push(selectedLesson.id);
       setCompletedLessons(updatedLessons);
       localStorage.setItem('ilkader_completed_lessons', JSON.stringify(updatedLessons));
+
+      // Synchronize completion
+      if (auth.currentUser) {
+        const uId = auth.currentUser.uid;
+        const targetPath = `users/${uId}/completedLessons/${selectedLesson.id}`;
+        try {
+          await setDoc(doc(db, 'users', uId, 'completedLessons', selectedLesson.id), {
+            lessonId: selectedLesson.id,
+            completedAt: new Date().toISOString()
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, targetPath);
+        }
+      }
     }
 
     // Save individual score attempt in history
     const pct = total > 0 ? Math.round((score / total) * 100) : 0;
+    const scoreId = `scr-${Date.now()}`;
+    const timestampFormatted = new Date().toLocaleString('en-US', { 
+      month: 'short', 
+      day: 'numeric', 
+      hour: '2-digit', 
+      minute: '2-digit',
+      hour12: true 
+    });
     const newScore: UserQuizScore = {
-      id: `scr-${Date.now()}`,
+      id: scoreId,
       lessonId: selectedLesson.id,
       lessonTitle: selectedLesson.englishTitle,
       score,
       total,
       pct,
-      timestamp: new Date().toLocaleString('en-US', { 
-        month: 'short', 
-        day: 'numeric', 
-        hour: '2-digit', 
-        minute: '2-digit',
-        hour12: true 
-      })
+      timestamp: timestampFormatted
     };
 
     const updatedScores = [newScore, ...scores];
     setScores(updatedScores);
     localStorage.setItem('ilkader_scores_history', JSON.stringify(updatedScores));
+
+    // Save quiz attempt on Cloud Firestore
+    if (auth.currentUser) {
+      const uId = auth.currentUser.uid;
+      const targetPath = `users/${uId}/scores/${scoreId}`;
+      try {
+        await setDoc(doc(db, 'users', uId, 'scores', scoreId), {
+          lessonId: selectedLesson.id,
+          lessonTitle: selectedLesson.englishTitle,
+          score,
+          total,
+          pct,
+          timestamp: timestampFormatted,
+          createdAt: new Date().toISOString()
+        });
+
+        // Award XP and increment totalXP count inside profile
+        const earnedXP = score * 20 + 50; 
+        const userRef = doc(db, 'users', uId);
+        const userDoc = await getDoc(userRef);
+        let profileData = {};
+        let currentXP = 100;
+        if (userDoc.exists()) {
+          profileData = userDoc.data();
+          currentXP = (profileData as any).totalXP || 100;
+        }
+        await setDoc(userRef, {
+          ...profileData,
+          totalXP: currentXP + earnedXP,
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+
+        // Save incremental session XP index locally as well
+        const savedAdditionalXP = localStorage.getItem('ilkader_scores_xp');
+        const additionalXP = savedAdditionalXP ? parseInt(savedAdditionalXP, 10) : 0;
+        localStorage.setItem('ilkader_scores_xp', String(additionalXP + earnedXP));
+
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, targetPath);
+      }
+    }
   };
 
   return (

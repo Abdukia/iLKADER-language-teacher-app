@@ -1,0 +1,118 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default-Deny Catch-All)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reuseable global functions (Hardened Security Primitives)
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z5-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Email Verified Check
+    function isVerifiedUser() {
+      return isSignedIn() && (request.auth.token.email_verified == true || request.auth.token.firebase.sign_in_provider == 'google.com');
+    }
+
+    // Entity-specific validations to satisfy constraints
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['email', 'displayName', 'avatarId']) &&
+             data.keys().size() >= 3 && data.keys().size() <= 8 &&
+             data.email is string && data.email.size() <= 200 &&
+             data.displayName is string && data.displayName.size() <= 100 &&
+             data.avatarId is string && data.avatarId.size() <= 50 &&
+             (!('nativeLanguage' in data) || (data.nativeLanguage is string && data.nativeLanguage.size() <= 50)) &&
+             (!('totalXP' in data) || (data.totalXP is int && data.totalXP >= 0 && data.totalXP <= 10000000)) &&
+             (!('joinDate' in data) || (data.joinDate is string && data.joinDate.size() <= 100)) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 100));
+    }
+
+    function isValidUserQuizScore(data) {
+      return data.keys().hasAll(['lessonId', 'lessonTitle', 'score', 'total', 'pct']) &&
+             data.keys().size() >= 5 && data.keys().size() <= 7 &&
+             data.lessonId is string && data.lessonId.size() <= 100 &&
+             data.lessonTitle is string && data.lessonTitle.size() <= 150 &&
+             data.score is int && data.score >= 0 &&
+             data.total is int && data.total > 0 && data.score <= data.total &&
+             data.pct is int && data.pct >= 0 && data.pct <= 100 &&
+             (!('timestamp' in data) || (data.timestamp is string && data.timestamp.size() <= 100)) &&
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 100));
+    }
+
+    function isValidCompletedLesson(data) {
+      return data.keys().hasAll(['lessonId', 'completedAt']) &&
+             data.keys().size() == 2 &&
+             data.lessonId is string && data.lessonId.size() <= 100 &&
+             data.completedAt is string && data.completedAt.size() <= 100;
+    }
+
+    function isValidSRSCard(data) {
+      return data.keys().hasAll(['cardId', 'front', 'back', 'interval', 'repetition', 'easeFactor', 'dueDate']) &&
+             data.keys().size() >= 7 && data.keys().size() <= 9 &&
+             data.cardId is string && data.cardId.size() <= 100 &&
+             data.front is string && data.front.size() <= 200 &&
+             data.back is string && data.back.size() <= 200 &&
+             data.interval is int && data.interval >= 0 &&
+             data.repetition is int && data.repetition >= 0 &&
+             data.easeFactor is number && data.easeFactor >= 0.5 &&
+             data.dueDate is string && data.dueDate.size() <= 100 &&
+             (!('phonetic' in data) || (data.phonetic is string && data.phonetic.size() <= 200)) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 100));
+    }
+
+    // 2. User Metadata Profile Match Blocks
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow create: if isOwner(userId) && isValidId(userId) && isValidUserProfile(incoming());
+      allow update: if isOwner(userId) && isValidId(userId) && isValidUserProfile(incoming()) &&
+                    incoming().email == existing().email; // Email is immutable
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Quiz Scores History Subcollection
+      match /scores/{scoreId} {
+        allow get: if isOwner(userId) && isValidId(scoreId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(scoreId) && isValidUserQuizScore(incoming());
+        allow update: if isOwner(userId) && isValidId(scoreId) && isValidUserQuizScore(incoming());
+        allow delete: if isOwner(userId) && isValidId(scoreId);
+      }
+
+      // Completed Lessons Subcollection
+      match /completedLessons/{lessonId} {
+        allow get: if isOwner(userId) && isValidId(lessonId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(lessonId) && isValidCompletedLesson(incoming());
+        allow update: if isOwner(userId) && isValidId(lessonId) && isValidCompletedLesson(incoming());
+        allow delete: if isOwner(userId) && isValidId(lessonId);
+      }
+
+      // SRS Flashcards Spaced Repetition Subcollection
+      match /srsCards/{cardId} {
+        allow get: if isOwner(userId) && isValidId(cardId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(cardId) && isValidSRSCard(incoming());
+        allow update: if isOwner(userId) && isValidId(cardId) && isValidSRSCard(incoming());
+        allow delete: if isOwner(userId) && isValidId(cardId);
+      }
+    }
+  }
+}
